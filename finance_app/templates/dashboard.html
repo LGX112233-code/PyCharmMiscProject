@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block title %}财务看板 - 个人财务记账系统{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+    <h1 class="page-title">📊 财务看板</h1>
+
+    <!-- 概览卡片 -->
+    <div class="stats-cards">
+        <div class="stat-card income-card">
+            <div class="stat-icon">📈</div>
+            <div class="stat-info">
+                <div class="stat-label">本月收入</div>
+                <div class="stat-value">¥ {{ "%.2f"|format(total_income) }}</div>
+            </div>
+        </div>
+        <div class="stat-card expense-card">
+            <div class="stat-icon">📉</div>
+            <div class="stat-info">
+                <div class="stat-label">本月支出</div>
+                <div class="stat-value">¥ {{ "%.2f"|format(total_expense) }}</div>
+            </div>
+        </div>
+        <div class="stat-card balance-card">
+            <div class="stat-icon">💎</div>
+            <div class="stat-info">
+                <div class="stat-label">本月结余</div>
+                <div class="stat-value {{ 'positive' if balance >= 0 else 'negative' }}">
+                    ¥ {{ "%.2f"|format(balance) }}
+                </div>
+            </div>
+        </div>
+        <div class="stat-card today-card">
+            <div class="stat-icon">🕐</div>
+            <div class="stat-info">
+                <div class="stat-label">今日支出</div>
+                <div class="stat-value">¥ {{ "%.2f"|format(today_expense) }}</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 图表区域 -->
+    <div class="charts-grid">
+        <div class="chart-card">
+            <h3>📅 月度收支趋势</h3>
+            <canvas id="trendChart"></canvas>
+        </div>
+        <div class="chart-card">
+            <h3>🍩 本月支出分类占比</h3>
+            <canvas id="categoryChart"></canvas>
+        </div>
+    </div>
+
+    <!-- 每日支出趋势 -->
+    <div class="chart-card full-width">
+        <h3>📊 本月每日支出</h3>
+        <canvas id="dailyChart"></canvas>
+    </div>
+
+    <!-- 最近记录 -->
+    <div class="recent-section">
+        <div class="section-header">
+            <h3>📋 最近记录</h3>
+            <a href="{{ url_for('records') }}" class="btn btn-sm btn-outline">查看全部</a>
+        </div>
+        {% if recent_records %}
+        <div class="record-list">
+            {% for r in recent_records %}
+            <div class="record-item">
+                <div class="record-category">
+                    <span class="category-tag {{ 'expense' if r.type == 'expense' else 'income' }}">
+                        {{ r.category }}
+                    </span>
+                </div>
+                <div class="record-desc">{{ r.description or '无备注' }}</div>
+                <div class="record-date">{{ r.date.strftime('%m-%d') }}</div>
+                <div class="record-amount {{ 'expense' if r.type == 'expense' else 'income' }}">
+                    {{ '-' if r.type == 'expense' else '+' }}¥{{ "%.2f"|format(r.amount) }}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="empty-hint">还没有记录，<a href="{{ url_for('add_record') }}">开始记账</a>吧！</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ========== 月度趋势图 ==========
+fetch('/api/stats/trend')
+    .then(res => res.json())
+    .then(data => {
+        new Chart(document.getElementById('trendChart'), {
+            type: 'bar',
+            data: {
+                labels: data.map(d => d.label),
+                datasets: [
+                    {
+                        label: '收入',
+                        data: data.map(d => d.income),
+                        backgroundColor: 'rgba(34, 197, 94, 0.6)',
+                        borderColor: '#22c55e',
+                        borderWidth: 1,
+                        borderRadius: 6,
+                    },
+                    {
+                        label: '支出',
+                        data: data.map(d => d.expense),
+                        backgroundColor: 'rgba(239, 68, 68, 0.6)',
+                        borderColor: '#ef4444',
+                        borderWidth: 1,
+                        borderRadius: 6,
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { position: 'bottom' }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => '¥' + v }
+                    }
+                }
+            }
+        });
+    });
+
+// ========== 分类饼图 ==========
+fetch('/api/stats/summary')
+    .then(res => res.json())
+    .then(data => {
+        const categories = Object.keys(data.expense_by_category);
+        const values = Object.values(data.expense_by_category);
+        const colors = [
+            '#ef4444','#f97316','#eab308','#22c55e','#06b6d4',
+            '#3b82f6','#8b5cf6','#ec4899','#78716c','#84cc16',
+            '#14b8a6','#6366f1'
+        ];
+
+        new Chart(document.getElementById('categoryChart'), {
+            type: 'doughnut',
+            data: {
+                labels: categories,
+                datasets: [{
+                    data: values,
+                    backgroundColor: colors.slice(0, categories.length),
+                    borderWidth: 2,
+                    borderColor: '#fff',
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        position: 'right',
+                        labels: { padding: 16, usePointStyle: true }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: ctx => {
+                                const total = ctx.dataset.data.reduce((a,b) => a+b, 0);
+                                const pct = ((ctx.parsed / total) * 100).toFixed(1);
+                                return ` ${ctx.label}: ¥${ctx.parsed.toFixed(2)} (${pct}%)`;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    });
+
+// ========== 每日支出图 ==========
+fetch('/api/stats/daily')
+    .then(res => res.json())
+    .then(data => {
+        new Chart(document.getElementById('dailyChart'), {
+            type: 'line',
+            data: {
+                labels: data.map(d => d.day + '日'),
+                datasets: [{
+                    label: '每日支出',
+                    data: data.map(d => d.amount),
+                    borderColor: '#ef4444',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: 4,
+                    pointHoverRadius: 6,
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { display: false }
+                },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => '¥' + v }
+                    }
+                }
+            }
+        });
+    });
+</script>
+{% endblock %}
